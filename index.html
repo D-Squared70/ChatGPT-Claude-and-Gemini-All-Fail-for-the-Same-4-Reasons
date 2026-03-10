@@ -1,0 +1,1772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Failure Stack</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Lexend:wght@200;300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #08080c;
+    --bg-subtle: #0e0e14;
+    --text: #e8e4df;
+    --text-dim: #706c66;
+    --text-muted: #4a4844;
+    --accent: #ef6461;
+    --accent-glow: rgba(239,100,97,0.12);
+    --accent-dim: rgba(239,100,97,0.35);
+    --green: #4ade80;
+    --green-glow: rgba(74,222,128,0.08);
+    --green-dim: rgba(74,222,128,0.3);
+    --amber: #e8a84c;
+    --border: #1e1e28;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+    cursor: default;
+  }
+
+  /* ─── CHAPTER NAV ─── */
+  #chapter-nav {
+    position: fixed;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 16px 0 16px 20px;
+  }
+
+  .chapter-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 16px 7px 0;
+    cursor: pointer;
+    transition: all 0.3s ease;
+  }
+
+  .chapter-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    flex-shrink: 0;
+  }
+
+  .chapter-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    white-space: nowrap;
+  }
+
+  .chapter-item.active .chapter-dot {
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent-dim);
+    width: 7px; height: 7px;
+  }
+  .chapter-item.active .chapter-label { color: var(--accent); }
+  .chapter-item.visited .chapter-dot { background: var(--text-dim); }
+  .chapter-item.visited .chapter-label { color: var(--text-dim); }
+  .chapter-item:hover .chapter-label { color: var(--text); }
+
+  /* ─── SLIDE COUNTER ─── */
+  #slide-counter {
+    position: fixed;
+    top: 28px;
+    right: 36px;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
+    z-index: 100;
+    letter-spacing: 0.1em;
+  }
+  #slide-counter .current { color: var(--text-dim); }
+
+  /* ─── SLIDES ─── */
+  .slide {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: translateY(12px);
+    transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    padding: 60px 180px 60px 200px;
+  }
+  .slide.active {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .slide-inner {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  .mono { font-family: 'Space Mono', monospace; }
+
+  .slide-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--accent);
+    position: absolute;
+    top: 0; left: 0;
+  }
+
+  h1 {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 600;
+    font-size: 3.6rem;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+  }
+  h2 {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 500;
+    font-size: 2.4rem;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  h3 {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 400;
+    font-size: 1.5rem;
+    line-height: 1.4;
+  }
+
+  .accent { color: var(--accent); }
+  .dim { color: var(--text-dim); }
+  .muted { color: var(--text-muted); }
+
+  /* ─── STACK DIAGRAM ─── */
+  .stack-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 520px;
+  }
+
+  .stack-layer {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 22px 28px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    transition: all 0.4s ease;
+  }
+  .stack-layer:last-child {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 6px 6px;
+  }
+  .stack-layer:first-child {
+    border-radius: 6px 6px 0 0;
+  }
+
+  .stack-num {
+    font-family: 'Space Mono', monospace;
+    font-size: 14px;
+    color: var(--text-muted);
+    width: 20px;
+    flex-shrink: 0;
+  }
+  .stack-name {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 500;
+    font-size: 1.15rem;
+    color: var(--text-dim);
+    flex: 1;
+  }
+
+  .stack-layer.highlighted {
+    background: var(--accent-glow);
+    border-color: var(--accent-dim);
+  }
+  .stack-layer.highlighted + .stack-layer { border-top-color: var(--accent-dim); }
+  .stack-layer.highlighted .stack-name { color: var(--text); }
+  .stack-layer.highlighted .stack-num { color: var(--accent); }
+
+  /* ─── FILE VISUAL ─── */
+  .file-compare {
+    display: flex;
+    align-items: center;
+    gap: 56px;
+    justify-content: center;
+  }
+
+  .file-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .file-doc {
+    width: 160px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .file-doc.processed { border-color: var(--accent-dim); }
+
+  .file-row {
+    height: 8px;
+    border-radius: 2px;
+    transition: all 0.3s ease;
+  }
+
+  .file-doc.original .file-row { background: var(--text-dim); opacity: 0.6; }
+
+  .file-doc.processed .file-row.read {
+    background: var(--green);
+    opacity: 0.7;
+  }
+  .file-doc.processed .file-row.skipped {
+    background: var(--accent);
+    opacity: 0.2;
+    position: relative;
+  }
+  .file-doc.processed .file-row.skipped::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0; right: 0;
+    height: 1px;
+    background: var(--accent);
+    opacity: 0.5;
+  }
+
+  .file-caption {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .file-legend {
+    display: flex;
+    gap: 20px;
+    margin-top: 8px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .legend-swatch {
+    width: 12px;
+    height: 6px;
+    border-radius: 2px;
+  }
+
+  .legend-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* ─── SPOT CHECK ─── */
+  .spot-prompt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 24px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    max-width: 520px;
+    width: 100%;
+    position: relative;
+  }
+  .spot-prompt::before {
+    content: '>';
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .spot-prompt-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.95rem;
+    color: var(--text);
+  }
+  .spot-prompt-text .hl {
+    color: var(--accent);
+    font-weight: 400;
+  }
+
+  .spot-compare {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+    justify-content: center;
+  }
+
+  .spot-col {
+    display: flex;
+    flex-direction: column;
+    width: 240px;
+  }
+
+  .spot-col-head {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 10px 18px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+  }
+  .spot-col-head.you {
+    color: var(--text-dim);
+    background: var(--bg-subtle);
+  }
+  .spot-col-head.ai {
+    color: var(--accent);
+    background: var(--accent-glow);
+    border-color: var(--accent-dim);
+  }
+
+  .spot-entry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 18px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+  }
+  .spot-entry:last-child {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 6px 6px;
+  }
+  .spot-entry.miss {
+    background: var(--accent-glow);
+    border-color: var(--accent-dim);
+  }
+  .spot-entry.miss + .spot-entry {
+    border-top-color: var(--accent-dim);
+  }
+
+  .spot-type {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 3px 6px;
+    border-radius: 2px;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    min-width: 32px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .spot-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.78rem;
+    color: var(--text-dim);
+    flex: 1;
+  }
+
+  .spot-icon {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .spot-icon.ok {
+    border: 1.5px solid var(--green-dim);
+  }
+  .spot-icon.no {
+    border: 1.5px solid var(--accent-dim);
+    color: var(--accent);
+    font-family: 'Space Mono', monospace;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  .spot-vs {
+    font-family: 'Space Mono', monospace;
+    font-size: 18px;
+    color: var(--text-muted);
+    align-self: center;
+    padding-top: 30px;
+    opacity: 0.4;
+  }
+
+  /* ─── SCOPE DIAGRAM ─── */
+  .scope-visual {
+    display: flex;
+    align-items: center;
+    gap: 40px;
+    justify-content: center;
+  }
+
+  .scope-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .page-grid {
+    display: grid;
+    gap: 3px;
+    width: fit-content;
+  }
+  .page-grid.large { grid-template-columns: repeat(12, 1fr); }
+  .page-grid.small { grid-template-columns: repeat(5, 1fr); }
+
+  .page-cell {
+    width: 12px;
+    height: 16px;
+    background: var(--text-muted);
+    border-radius: 1px;
+    opacity: 0.3;
+  }
+  .page-cell.active {
+    background: var(--accent);
+    opacity: 0.9;
+  }
+
+  /* ─── PROMPT DISPLAY ─── */
+  .prompt-card {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 36px 40px;
+    max-width: 780px;
+    width: 100%;
+    position: relative;
+  }
+  .prompt-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent-dim), transparent);
+  }
+
+  .prompt-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 1.15rem;
+    line-height: 1.85;
+    color: var(--text);
+  }
+  .prompt-text .hl {
+    color: var(--accent);
+    font-weight: 400;
+  }
+
+  .prompt-header {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .prompt-header::before {
+    content: '>';
+    color: var(--accent);
+  }
+
+  /* ─── STICKY NOTE ─── */
+  .sticky-visual {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+  }
+
+  .sticky-note {
+    width: 200px;
+    height: 180px;
+    background: #f5e6a3;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    box-shadow: 2px 4px 20px rgba(0,0,0,0.4);
+    transform: rotate(-2deg);
+    position: relative;
+  }
+  .sticky-note::after {
+    content: '';
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 30%;
+    background: linear-gradient(transparent, rgba(0,0,0,0.04));
+  }
+
+  .sticky-text {
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    color: #3d3520;
+    text-align: center;
+    line-height: 1.5;
+    position: relative;
+    z-index: 1;
+  }
+
+  .sticky-caption {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 1rem;
+    color: var(--text-dim);
+    text-align: center;
+    max-width: 360px;
+    line-height: 1.6;
+  }
+  .sticky-caption .accent { font-weight: 500; }
+
+  /* ─── WWH DIAGRAM ─── */
+  .wwh-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 560px;
+  }
+
+  .wwh-row {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    overflow: hidden;
+  }
+  .wwh-row:last-child {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 6px 6px;
+  }
+  .wwh-row:first-child {
+    border-radius: 6px 6px 0 0;
+  }
+
+  .wwh-letter {
+    font-family: 'Space Mono', monospace;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--accent);
+    width: 80px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--accent-glow);
+    border-right: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .wwh-content { padding: 20px 24px; flex: 1; }
+
+  .wwh-title {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 500;
+    font-size: 1rem;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+  .wwh-desc {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.82rem;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+
+  /* ─── CHUNKING ─── */
+  .chunk-visual {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 32px;
+    width: 100%;
+  }
+
+  .chunk-section {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    width: 680px;
+    position: relative;
+  }
+
+  .chunk-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+  }
+
+  .chunk-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: center;
+  }
+
+  .chunk-box {
+    height: 36px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+  }
+
+  .chunk-box.active {
+    border-color: var(--accent-dim);
+    background: var(--accent-glow);
+    color: var(--accent);
+  }
+
+  .chunk-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .chunk-quality {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    margin-left: 20px;
+  }
+
+  .quality-bar {
+    width: 56px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .quality-fill { height: 100%; border-radius: 3px; }
+  .quality-fill.low { width: 25%; background: var(--accent); }
+  .quality-fill.med { width: 60%; background: var(--amber); }
+  .quality-fill.high { width: 95%; background: var(--green); }
+
+  .quality-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+  .quality-label.low { color: var(--accent); }
+  .quality-label.med { color: var(--amber); }
+  .quality-label.high { color: var(--green); }
+
+  .chunk-down-arrow {
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    font-family: 'Space Mono', monospace;
+  }
+
+  /* ─── TOOL VISUAL ─── */
+  .tool-slide-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 40px;
+  }
+
+  .tool-emoji-row {
+    display: flex;
+    align-items: center;
+    gap: 48px;
+  }
+
+  .tool-unit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .tool-emoji-wrap {
+    width: 110px;
+    height: 110px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-subtle);
+    font-size: 3.2rem;
+    position: relative;
+  }
+
+  .tool-emoji-wrap.mismatch { border-color: var(--accent-dim); }
+
+  .tool-emoji-wrap.mismatch::after {
+    content: '✕';
+    position: absolute;
+    top: -8px; right: -8px;
+    width: 24px; height: 24px;
+    background: var(--accent);
+    color: var(--bg);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    font-family: 'Space Mono', monospace;
+  }
+
+  /* ─── MODEL COMPARE ─── */
+  .model-compare {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 500px;
+  }
+
+  .model-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .model-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+    width: 100px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  .model-bar-wrap {
+    flex: 1;
+    height: 32px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .model-bar { height: 100%; border-radius: 3px; }
+  .model-bar.a { width: 35%; background: var(--text-muted); }
+  .model-bar.b { width: 88%; background: var(--accent); }
+
+  .bar-tag {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.05em;
+  }
+
+  /* ─── WALL TEST ─── */
+  .wall-test {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 560px;
+  }
+
+  .test-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 20px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-subtle);
+  }
+
+  .test-check {
+    width: 20px; height: 20px;
+    border: 2px solid var(--green);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .test-check svg { width: 12px; height: 12px; }
+
+  .test-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.95rem;
+    color: var(--text);
+  }
+
+  .test-result {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 20px;
+    border: 1px solid var(--accent-dim);
+    border-radius: 5px;
+    background: var(--accent-glow);
+    margin-top: 6px;
+  }
+
+  .test-x {
+    width: 20px; height: 20px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .test-result-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 500;
+    font-size: 1rem;
+    color: var(--accent);
+  }
+
+  /* ─── BREAK APART ─── */
+  .break-apart {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 32px;
+    width: 600px;
+  }
+
+  .task-bar-full {
+    width: 100%;
+    height: 42px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+  }
+
+  .task-split-row {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .task-piece {
+    height: 50px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-align: center;
+    padding: 0 8px;
+  }
+
+  .task-piece.ai {
+    background: var(--accent-glow);
+    border: 1px solid var(--accent-dim);
+    color: var(--accent);
+    flex: 1;
+  }
+
+  .task-piece.you {
+    background: rgba(232,168,76,0.08);
+    border: 1px solid rgba(232,168,76,0.3);
+    color: var(--amber);
+  }
+
+  .task-legend {
+    display: flex;
+    gap: 28px;
+    justify-content: center;
+  }
+
+  .task-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .task-legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  .task-legend-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* ─── WISHLIST ─── */
+  .wishlist-container {
+    display: flex;
+    gap: 50px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wishlist-left {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    align-items: center;
+  }
+
+  .wishlist-card {
+    width: 240px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 20px 24px;
+    position: relative;
+  }
+  .wishlist-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent-dim), transparent);
+  }
+
+  .wishlist-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 0;
+  }
+
+  .wishlist-bullet {
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-top: 6px;
+    flex-shrink: 0;
+  }
+
+  .wishlist-text {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.82rem;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+
+  .wishlist-right {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .retest-badge {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--green);
+    border: 1px solid var(--green-dim);
+    padding: 6px 14px;
+    border-radius: 3px;
+    background: var(--green-glow);
+  }
+
+  /* ─── RECAP ─── */
+  .recap-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 580px;
+  }
+
+  .recap-layer {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 18px 24px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+  }
+  .recap-layer:last-child {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 6px 6px;
+  }
+  .recap-layer:first-child {
+    border-radius: 6px 6px 0 0;
+  }
+
+  .recap-num {
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    color: var(--accent);
+    width: 24px;
+    flex-shrink: 0;
+  }
+  .recap-name {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 500;
+    font-size: 0.95rem;
+    color: var(--text);
+    width: 100px;
+    flex-shrink: 0;
+  }
+  .recap-sep {
+    color: var(--text-muted);
+    font-family: 'Space Mono', monospace;
+    font-size: 14px;
+  }
+  .recap-action {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 300;
+    font-size: 0.88rem;
+    color: var(--text-dim);
+    flex: 1;
+  }
+  .recap-freq {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+  .recap-freq.common {
+    color: var(--accent);
+    border: 1px solid var(--accent-dim);
+    background: var(--accent-glow);
+  }
+  .recap-freq.quick {
+    color: var(--amber);
+    border: 1px solid rgba(232,168,76,0.3);
+    background: rgba(232,168,76,0.08);
+  }
+  .recap-freq.rare {
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+
+  /* ─── SUBTLE BG ─── */
+  body::before {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: radial-gradient(ellipse at 20% 50%, rgba(239,100,97,0.03) 0%, transparent 60%),
+                radial-gradient(ellipse at 80% 20%, rgba(239,100,97,0.02) 0%, transparent 50%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  #slides-container {
+    position: relative;
+    z-index: 1;
+    width: 100vw;
+    height: 100vh;
+  }
+</style>
+</head>
+<body>
+
+<nav id="chapter-nav"></nav>
+
+<div id="slide-counter">
+  <span class="current">1</span><span class="muted"> / 14</span>
+</div>
+
+<div id="slides-container">
+
+  <!-- ═══ S1: THE FAILURE STACK ═══ -->
+  <div class="slide" data-chapter="The Failure Stack">
+    <div class="slide-inner">
+      <div style="display:flex; align-items:center; gap:80px;">
+        <div style="max-width:320px;">
+          <div class="slide-label" style="position:relative; margin-bottom:20px;">Diagnostic Framework</div>
+          <h1 style="font-size:2.8rem;">The Failure<br><span class="accent">Stack</span></h1>
+        </div>
+        <div style="position:relative;">
+          <div class="stack-container">
+            <div class="stack-layer highlighted">
+              <span class="stack-num">01</span>
+              <span class="stack-name">The Input</span>
+            </div>
+            <div class="stack-layer highlighted">
+              <span class="stack-num">02</span>
+              <span class="stack-name">The Context</span>
+            </div>
+            <div class="stack-layer">
+              <span class="stack-num">03</span>
+              <span class="stack-name">The Model</span>
+            </div>
+            <div class="stack-layer">
+              <span class="stack-num">04</span>
+              <span class="stack-name">The Wall</span>
+            </div>
+          </div>
+          <svg width="24" height="180" style="position:absolute; right:-56px; top:50%; transform:translateY(-50%);" viewBox="0 0 24 180">
+            <line x1="12" y1="10" x2="12" y2="170" stroke="#4a4844" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <polygon points="6,164 12,178 18,164" fill="#4a4844"/>
+          </svg>
+          <span style="position:absolute; right:-96px; top:50%; transform:translateY(-50%) rotate(-90deg); font-family:'Space Mono',monospace; font-size:9px; letter-spacing:0.12em; text-transform:uppercase; color:var(--text-muted);">check order</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S2: ACCEPTED ≠ USEFUL ═══ -->
+  <div class="slide" data-chapter="Layer 1: The Input">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 1 — The Input</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:32px;">
+        <div class="file-compare">
+          <div class="file-block">
+            <div class="file-doc original">
+              <div class="file-row" style="width:100%"></div>
+              <div class="file-row" style="width:85%"></div>
+              <div class="file-row" style="width:100%"></div>
+              <div class="file-row" style="width:70%"></div>
+              <div class="file-row" style="width:95%"></div>
+              <div class="file-row" style="width:100%"></div>
+              <div class="file-row" style="width:65%"></div>
+              <div class="file-row" style="width:90%"></div>
+              <div class="file-row" style="width:100%"></div>
+              <div class="file-row" style="width:78%"></div>
+            </div>
+            <span class="file-caption" style="color:var(--text-dim);">Your file</span>
+          </div>
+
+          <div style="display:flex; flex-direction:column; align-items:center; gap:10px;">
+            <svg width="60" height="24" viewBox="0 0 60 24">
+              <line x1="0" y1="12" x2="50" y2="12" stroke="var(--text-muted)" stroke-width="1.5"/>
+              <polygon points="48,6 60,12 48,18" fill="var(--text-muted)"/>
+            </svg>
+            <span class="mono" style="font-size:9px; color:var(--text-muted); letter-spacing:0.1em;">AI READS</span>
+          </div>
+
+          <div class="file-block">
+            <div class="file-doc processed">
+              <div class="file-row read" style="width:100%"></div>
+              <div class="file-row read" style="width:85%"></div>
+              <div class="file-row skipped" style="width:100%"></div>
+              <div class="file-row skipped" style="width:70%"></div>
+              <div class="file-row read" style="width:95%"></div>
+              <div class="file-row skipped" style="width:100%"></div>
+              <div class="file-row read" style="width:65%"></div>
+              <div class="file-row skipped" style="width:90%"></div>
+              <div class="file-row read" style="width:100%"></div>
+              <div class="file-row skipped" style="width:78%"></div>
+            </div>
+            <span class="file-caption" style="color:var(--accent);">What AI actually processed</span>
+          </div>
+        </div>
+
+        <div class="file-legend">
+          <div class="legend-item">
+            <div class="legend-swatch" style="background:var(--green); opacity:0.7;"></div>
+            <span class="legend-label" style="color:var(--green);">Read</span>
+          </div>
+          <div class="legend-item">
+            <div class="legend-swatch" style="background:var(--accent); opacity:0.3;"></div>
+            <span class="legend-label" style="color:var(--accent);">Skipped / Misread</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S3: SPOT CHECK ═══ -->
+  <div class="slide" data-chapter="Layer 1: The Input">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 1 — The Input</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:28px;">
+
+        <!-- The test prompt -->
+        <div class="spot-prompt">
+          <span class="spot-prompt-text"><span class="hl">List every heading</span> and <span class="hl">describe each image</span> in this PDF.</span>
+        </div>
+
+        <!-- Side by side: what you know vs what AI found -->
+        <div class="spot-compare">
+
+          <!-- Left: What you already know -->
+          <div class="spot-col">
+            <div class="spot-col-head you">You know</div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Executive Summary</span>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Risk Assessment</span>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type" style="border-color:var(--accent-dim); color:var(--accent);">img</span>
+              <span class="spot-text">Revenue chart</span>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type" style="border-color:var(--accent-dim); color:var(--accent);">tbl</span>
+              <span class="spot-text">Cost breakdown</span>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Projections</span>
+            </div>
+          </div>
+
+          <!-- VS -->
+          <div class="spot-vs">→</div>
+
+          <!-- Right: What AI actually extracted -->
+          <div class="spot-col">
+            <div class="spot-col-head ai">AI found</div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Executive Summary</span>
+              <div class="spot-icon ok">
+                <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Risk Assessment</span>
+              <div class="spot-icon ok">
+                <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type" style="border-color:var(--accent-dim); color:var(--accent);">img</span>
+              <span class="spot-text">Revenue chart</span>
+              <div class="spot-icon ok">
+                <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+            <div class="spot-entry miss">
+              <span class="spot-type" style="border-color:var(--accent-dim); color:var(--accent);">tbl</span>
+              <span class="spot-text" style="color:var(--accent); text-decoration:line-through; opacity:0.5;">Cost breakdown</span>
+              <div class="spot-icon no">✕</div>
+            </div>
+            <div class="spot-entry">
+              <span class="spot-type">§</span>
+              <span class="spot-text">Projections</span>
+              <div class="spot-icon ok">
+                <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Tagline -->
+        <p style="font-family:'Space Mono',monospace; font-size:11px; color:var(--text-muted); letter-spacing:0.04em; text-align:center;">
+          Know what's inside → ask AI to extract it → compare
+        </p>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S4: NARROW YOUR INPUT ═══ -->
+  <div class="slide" data-chapter="Layer 1: The Input">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 1 — The Input</div>
+      <div class="scope-visual">
+        <div class="scope-block">
+          <div class="page-grid large" id="large-grid"></div>
+          <span class="mono" style="font-size:11px; color:var(--text-muted); letter-spacing:0.06em;">300 pages</span>
+        </div>
+        <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+          <svg width="60" height="24" viewBox="0 0 60 24">
+            <line x1="0" y1="12" x2="50" y2="12" stroke="#4a4844" stroke-width="1.5"/>
+            <polygon points="48,6 60,12 48,18" fill="#4a4844"/>
+          </svg>
+          <span class="mono" style="font-size:9px; color:var(--text-muted); letter-spacing:0.1em;">FOCUS</span>
+        </div>
+        <div class="scope-block">
+          <div class="page-grid small" id="small-grid"></div>
+          <span class="mono" style="font-size:11px; color:var(--accent); letter-spacing:0.06em;">50 pages</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S4: HONESTY PROMPT ═══ -->
+  <div class="slide" data-chapter="Layer 1: The Input">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 1 — The Input</div>
+      <div style="display:flex; flex-direction:column; align-items:center;">
+        <div class="prompt-card">
+          <div class="prompt-header">Prompt</div>
+          <p class="prompt-text">Base your answers <span class="hl">only on what's in the file I gave you</span>. If you're unsure about something or the file <span class="hl">doesn't contain enough information</span> to answer, <span class="hl">say so instead of guessing</span>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S5: STICKY NOTE ═══ -->
+  <div class="slide" data-chapter="Layer 2: The Context">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 2 — The Context</div>
+      <div class="sticky-visual">
+        <div class="sticky-note">
+          <span class="sticky-text">Review this and<br>give me your<br>thoughts.</span>
+        </div>
+        <p class="sticky-caption">
+          Smart person. Good resume.<br>Knows <span class="accent">nothing</span> about your world.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S6: WWH FRAMEWORK ═══ -->
+  <div class="slide" data-chapter="Layer 2: The Context">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 2 — The Context</div>
+      <div class="wwh-container">
+        <div class="wwh-row">
+          <div class="wwh-letter">W</div>
+          <div class="wwh-content">
+            <div class="wwh-title">What do you want?</div>
+            <div class="wwh-desc">The specific task — not vague, not open-ended</div>
+          </div>
+        </div>
+        <div class="wwh-row">
+          <div class="wwh-letter">W</div>
+          <div class="wwh-content">
+            <div class="wwh-title">Why does it matter?</div>
+            <div class="wwh-desc">The intent behind the task — the decisions it feeds</div>
+          </div>
+        </div>
+        <div class="wwh-row">
+          <div class="wwh-letter">H</div>
+          <div class="wwh-content">
+            <div class="wwh-title">How should it be done?</div>
+            <div class="wwh-desc">Constraints — format, tone, length, inclusions</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S7: CHUNKING ═══ -->
+  <div class="slide" data-chapter="Layer 2: The Context">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 2 — The Context</div>
+      <div class="chunk-visual">
+        <!-- Row 1: 10 small individual boxes -->
+        <div class="chunk-section">
+          <div class="chunk-inner">
+            <div class="chunk-label">10 steps at once</div>
+            <div class="chunk-row">
+              <div class="chunk-box active" style="width:44px;">1</div>
+              <div class="chunk-box active" style="width:44px;">2</div>
+              <div class="chunk-box active" style="width:44px;">3</div>
+              <div class="chunk-box active" style="width:44px;">4</div>
+              <div class="chunk-box active" style="width:44px;">5</div>
+              <div class="chunk-box active" style="width:44px;">6</div>
+              <div class="chunk-box active" style="width:44px;">7</div>
+              <div class="chunk-box active" style="width:44px;">8</div>
+              <div class="chunk-box active" style="width:44px;">9</div>
+              <div class="chunk-box active" style="width:44px;">10</div>
+            </div>
+          </div>
+          <div class="chunk-quality">
+            <div class="quality-bar"><div class="quality-fill low"></div></div>
+            <span class="quality-label low">thin</span>
+          </div>
+        </div>
+
+        <div class="chunk-down-arrow">↓</div>
+
+        <!-- Row 2: 3 chunks -->
+        <div class="chunk-section">
+          <div class="chunk-inner">
+            <div class="chunk-label">3 at a time</div>
+            <div class="chunk-row">
+              <div class="chunk-box active" style="width:155px;">steps 1–3</div>
+              <div class="chunk-box active" style="width:155px;">steps 4–6</div>
+              <div class="chunk-box active" style="width:155px;">steps 7–10</div>
+            </div>
+          </div>
+          <div class="chunk-quality">
+            <div class="quality-bar"><div class="quality-fill med"></div></div>
+            <span class="quality-label med">better</span>
+          </div>
+        </div>
+
+        <div class="chunk-down-arrow">↓</div>
+
+        <!-- Row 3: individual -->
+        <div class="chunk-section">
+          <div class="chunk-inner">
+            <div class="chunk-label">Find the sweet spot</div>
+            <div class="chunk-row">
+              <div class="chunk-box active" style="width:115px;">step 1</div>
+              <div class="chunk-box active" style="width:115px;">step 2</div>
+              <div class="chunk-box active" style="width:115px;">step 3</div>
+            </div>
+          </div>
+          <div class="chunk-quality">
+            <div class="quality-bar"><div class="quality-fill high"></div></div>
+            <span class="quality-label high">solid</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S8: WRONG TOOL ═══ -->
+  <div class="slide" data-chapter="Layer 3: The Model">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 3 — The Model</div>
+      <div class="tool-slide-content">
+        <div class="tool-emoji-row">
+          <div class="tool-unit">
+            <div class="tool-emoji-wrap mismatch">🪛</div>
+            <span class="mono" style="font-size:11px; color:var(--text-dim);">screwdriver</span>
+          </div>
+          <div class="tool-unit">
+            <div class="tool-emoji-wrap">
+              <svg width="56" height="56" viewBox="0 0 56 56" fill="none">
+                <!-- Nail head - flat disk with 3D effect -->
+                <ellipse cx="28" cy="10" rx="12" ry="5" fill="#8a8480"/>
+                <ellipse cx="28" cy="9" rx="12" ry="5" fill="#b0aaa4"/>
+                <ellipse cx="28" cy="8.5" rx="10" ry="4" fill="#c8c2bc"/>
+                <ellipse cx="27" cy="8" rx="6" ry="2.5" fill="#d8d2cc" opacity="0.5"/>
+                <!-- Shaft -->
+                <rect x="25" y="13" width="6" height="30" rx="1" fill="#a09a94"/>
+                <!-- Shaft highlight -->
+                <rect x="26" y="13" width="2" height="30" rx="0.5" fill="#c8c2bc" opacity="0.6"/>
+                <!-- Point -->
+                <polygon points="25,43 31,43 28,52" fill="#a09a94"/>
+                <!-- Point highlight -->
+                <polygon points="26.5,43 29,43 28,50" fill="#b8b2ac" opacity="0.5"/>
+              </svg>
+            </div>
+            <span class="mono" style="font-size:11px; color:var(--text-dim);">nail</span>
+          </div>
+        </div>
+        <h2 style="font-size:1.8rem; text-align:center;">
+          Not broken. Just the <span class="accent">wrong tool</span>.
+        </h2>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S9: SAME PROMPT DIFFERENT AI ═══ -->
+  <div class="slide" data-chapter="Layer 3: The Model">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 3 — The Model</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:36px;">
+        <h3 style="text-align:center; font-weight:300; color:var(--text-dim);">Same prompt. Same file. <span class="accent" style="font-weight:500;">Different AI.</span></h3>
+        <div class="model-compare">
+          <div class="model-row">
+            <span class="model-label">Model A</span>
+            <div class="model-bar-wrap">
+              <div class="model-bar a"></div>
+            </div>
+          </div>
+          <div class="model-row">
+            <span class="model-label" style="color:var(--accent);">Model B</span>
+            <div class="model-bar-wrap" style="border-color:var(--accent-dim);">
+              <div class="model-bar b"></div>
+            </div>
+          </div>
+        </div>
+        <p class="mono" style="font-size:11px; color:var(--text-muted); letter-spacing:0.06em;">model mismatch — not a prompt problem</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S10: WALL TEST ═══ -->
+  <div class="slide" data-chapter="Layer 4: The Wall">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 4 — The Wall</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:24px;">
+        <div class="wall-test">
+          <div class="test-row">
+            <div class="test-check">
+              <svg viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="#4ade80" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <span class="test-text">Clean input</span>
+          </div>
+          <div class="test-row">
+            <div class="test-check">
+              <svg viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="#4ade80" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <span class="test-text">Clear, specific context</span>
+          </div>
+          <div class="test-row">
+            <div class="test-check">
+              <svg viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="#4ade80" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <span class="test-text">Multiple AI tools tested</span>
+          </div>
+          <div class="test-result">
+            <div class="test-x">✕</div>
+            <span class="test-result-text">Still consistently bad → That's a wall</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S11: BREAK APART ═══ -->
+  <div class="slide" data-chapter="Layer 4: The Wall">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 4 — The Wall</div>
+      <div class="break-apart">
+        <div style="display:flex; flex-direction:column; align-items:center; gap:8px; width:100%;">
+          <div class="chunk-label">The full task</div>
+          <div class="task-bar-full">one complex task</div>
+        </div>
+
+        <div class="chunk-down-arrow">↓ break it apart</div>
+
+        <div style="display:flex; flex-direction:column; align-items:center; gap:12px; width:100%;">
+          <div class="task-split-row">
+            <div class="task-piece ai" style="flex:2;">research &amp; summarize</div>
+            <div class="task-piece ai" style="flex:1.5;">draft copy</div>
+            <div class="task-piece you" style="flex:1;">video generation</div>
+            <div class="task-piece ai" style="flex:1.5;">format &amp; export</div>
+            <div class="task-piece you" style="flex:1.2;">bulk processing</div>
+          </div>
+        </div>
+
+        <div class="task-legend">
+          <div class="task-legend-item">
+            <div class="task-legend-dot" style="background:var(--accent);"></div>
+            <span class="task-legend-label" style="color:var(--accent);">AI handles</span>
+          </div>
+          <div class="task-legend-item">
+            <div class="task-legend-dot" style="background:var(--amber);"></div>
+            <span class="task-legend-label" style="color:var(--amber);">You — for now</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S12: WISH LIST ═══ -->
+  <div class="slide" data-chapter="Layer 4: The Wall">
+    <div class="slide-inner">
+      <div class="slide-label">Layer 4 — The Wall</div>
+      <div class="wishlist-container">
+        <div class="wishlist-left">
+          <span class="mono" style="font-size:11px; color:var(--text-dim); letter-spacing:0.08em; text-transform:uppercase;">AI Wish List</span>
+          <div class="wishlist-card">
+            <div class="wishlist-item">
+              <div class="wishlist-bullet"></div>
+              <span class="wishlist-text">Complex video generation</span>
+            </div>
+            <div class="wishlist-item">
+              <div class="wishlist-bullet"></div>
+              <span class="wishlist-text">1000-page board packs</span>
+            </div>
+            <div class="wishlist-item">
+              <div class="wishlist-bullet"></div>
+              <span class="wishlist-text" style="font-size:1.1rem; letter-spacing:0.2em; color:var(--text-muted);">…</span>
+            </div>
+          </div>
+        </div>
+
+        <svg width="80" height="24" viewBox="0 0 80 24">
+          <line x1="0" y1="12" x2="68" y2="12" stroke="#4a4844" stroke-width="1.5" stroke-dasharray="4 4"/>
+          <polygon points="66,6 80,12 66,18" fill="#4a4844"/>
+        </svg>
+
+        <div class="wishlist-right">
+          <span class="mono" style="font-size:11px; color:var(--text-dim); letter-spacing:0.08em; text-transform:uppercase;">New model drops</span>
+          <div class="retest-badge">retest</div>
+          <span style="font-size:0.82rem; color:var(--text-dim); text-align:center; line-height:1.5;">Check your list.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ S13: RECAP ═══ -->
+  <div class="slide" data-chapter="The System">
+    <div class="slide-inner">
+      <div style="display:flex; flex-direction:column; align-items:center; gap:28px;">
+        <div class="recap-stack">
+          <div class="recap-layer">
+            <span class="recap-num">01</span>
+            <span class="recap-name">Input</span>
+            <span class="recap-sep">→</span>
+            <span class="recap-action">Clean file, focused scope</span>
+            <span class="recap-freq common">most fixes</span>
+          </div>
+          <div class="recap-layer">
+            <span class="recap-num">02</span>
+            <span class="recap-name">Context</span>
+            <span class="recap-sep">→</span>
+            <span class="recap-action">What + Why + How, chunk steps</span>
+            <span class="recap-freq common">most fixes</span>
+          </div>
+          <div class="recap-layer">
+            <span class="recap-num">03</span>
+            <span class="recap-name">Model</span>
+            <span class="recap-sep">→</span>
+            <span class="recap-action">Same prompt, different AI</span>
+            <span class="recap-freq quick">quick swap</span>
+          </div>
+          <div class="recap-layer">
+            <span class="recap-num">04</span>
+            <span class="recap-name">Wall</span>
+            <span class="recap-sep">→</span>
+            <span class="recap-action">Break apart — AI parts + you parts</span>
+            <span class="recap-freq rare">rare</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const chapters = [
+    { name: 'The Failure Stack', slides: [0] },
+    { name: 'Layer 1: The Input', slides: [1, 2, 3, 4] },
+    { name: 'Layer 2: The Context', slides: [5, 6, 7] },
+    { name: 'Layer 3: The Model', slides: [8, 9] },
+    { name: 'Layer 4: The Wall', slides: [10, 11, 12] },
+    { name: 'The System', slides: [13] },
+  ];
+
+  let currentSlide = 0;
+  const slides = document.querySelectorAll('.slide');
+  const totalSlides = slides.length;
+
+  const nav = document.getElementById('chapter-nav');
+  chapters.forEach((ch) => {
+    const item = document.createElement('div');
+    item.className = 'chapter-item';
+    item.innerHTML = `<div class="chapter-dot"></div><span class="chapter-label">${ch.name}</span>`;
+    item.addEventListener('click', () => goToSlide(ch.slides[0]));
+    nav.appendChild(item);
+  });
+
+  // Build page grids
+  const largeGrid = document.getElementById('large-grid');
+  for (let i = 0; i < 300; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'page-cell' + (i >= 96 && i < 146 ? ' active' : '');
+    largeGrid.appendChild(cell);
+  }
+  const smallGrid = document.getElementById('small-grid');
+  for (let i = 0; i < 50; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'page-cell active';
+    smallGrid.appendChild(cell);
+  }
+
+  function goToSlide(n) {
+    if (n < 0 || n >= totalSlides) return;
+    slides[currentSlide].classList.remove('active');
+    currentSlide = n;
+    slides[currentSlide].classList.add('active');
+    updateUI();
+  }
+
+  function updateUI() {
+    document.getElementById('slide-counter').innerHTML =
+      `<span class="current">${currentSlide + 1}</span><span class="muted"> / ${totalSlides}</span>`;
+
+    const items = nav.querySelectorAll('.chapter-item');
+    let currentChapterIdx = 0;
+    chapters.forEach((ch, i) => {
+      if (ch.slides.includes(currentSlide)) currentChapterIdx = i;
+    });
+
+    items.forEach((item, i) => {
+      item.classList.remove('active', 'visited');
+      if (i === currentChapterIdx) item.classList.add('active');
+      else if (i < currentChapterIdx) item.classList.add('visited');
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      goToSlide(currentSlide + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      goToSlide(currentSlide - 1);
+    }
+  });
+
+  slides[0].classList.add('active');
+  updateUI();
+</script>
+</body>
+</html>
